@@ -16,3 +16,9 @@ The first UI milestone includes responsive mail-client styling and Supabase emai
 GitHub Pages is configured to serve the repository root. Open the Pages URL from the repository settings after the first deployment completes.
 
 The Supabase URL and publishable key in the client are public client configuration. Never put a Supabase service-role key or Cloudflare API token in browser code.
+
+## Authentication troubleshooting
+- The Supabase project must have Email/Password authentication enabled under **Authentication > Providers**.
+- Email confirmation must be considered when registering: with confirmation enabled, the user must verify the confirmation email before signing in.
+- The GitHub Pages URL must be allowed in Supabase under **Authentication > URL Configuration > Redirect URLs**.
+- `mail_addresses` and `mail_messages` must exist with policies that allow each authenticated user to create and read their own mailbox data.

@@ -24,6 +24,18 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.89.0";
 const supabase=createClient("https://ouidchcrmuyqtebnmvmw.supabase.co","sb_publishable_ROz-rk7JIfaFu1u3o1TPWQ_iA0082da");
 const $=id=>document.getElementById(id);let mode="login",currentUser=null,myAddress=null,messages=[];
 function status(id,msg){$(id).textContent=msg}
+function authErrorMessage(error){
+ if(!error)return "No se pudo completar la operación.";
+ const message=(error.message||"").toLowerCase();
+ if(error.status===400||message.includes("invalid login"))return "Correo o contraseña incorrectos.";
+ if(message.includes("email not confirmed"))return "Debes confirmar tu correo antes de iniciar sesión.";
+ if(message.includes("already registered"))return "Ya existe una cuenta con este correo.";
+ if(message.includes("signup is disabled"))return "El registro está deshabilitado en Supabase.";
+ if(message.includes("password"))return "La contraseña debe tener al menos 6 caracteres.";
+ if(message.includes("over_email_send"))return "Demasiados intentos. Espera unos minutos antes de volver a intentar.";
+ if(message.includes("failed to fetch")||message.includes("network"))return "No se pudo conectar con Supabase. Revisa tu conexión e intenta de nuevo.";
+ return error.message||"No se pudo completar la operación.";
+}
 function showApp(user){currentUser=user;$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("userEmail").textContent=user.email||"";$("avatar").textContent=(user.email||"D")[0].toUpperCase();$("userName").textContent=(user.email||"").split("@")[0]||"bienvenido"}
 function showAuth(){$("appView").classList.add("hidden");$("authView").classList.remove("hidden");$("userEmail").textContent="";currentUser=null}
 function localFromEmail(email){let s=(email.split("@")[0]||"member").toLowerCase().replace(/[^a-z0-9._-]/g,"").replace(/^[^a-z0-9]+|[^a-z0-9]+$/g,"");s=s.slice(0,30);if(s.length<3)s="user"+s;return s}
@@ -32,13 +44,47 @@ async function loadInbox(){if(!myAddress)return;const {data,error}=await supabas
 function renderInbox(senders={}){const q=$("search").value.toLowerCase();const shown=messages.filter(m=>(m.subject+" "+m.body+" "+(senders[m.sender_address_id]||"")).toLowerCase().includes(q));$("messageView").classList.add("hidden");$("mailList").classList.remove("hidden");if(!shown.length){$("mailList").innerHTML='<div class="empty"><div><div class="emptyicon">✉</div><h2>Tu bandeja está vacía</h2><p>Cuando alguien te envíe un mensaje DreamByte, aparecerá aquí. Usa Redactar para enviar tu primer correo interno.</p><div class="note">No recibe correos externos todavía.</div></div></div>';return}$("mailList").innerHTML=shown.map(m=>'<div class="mailrow '+(!m.read_at?'unread':'')+'" data-id="'+m.id+'"><div class="sender">'+escapeHtml(senders[m.sender_address_id]||"Dirección DreamByte")+'</div><div><div class="subject">'+escapeHtml(m.subject||"(Sin asunto)")+'</div><div class="snippet">'+escapeHtml(m.body.slice(0,100))+'</div></div><div class="date">'+new Date(m.created_at).toLocaleDateString()+'</div></div>').join("");document.querySelectorAll(".mailrow").forEach(el=>el.onclick=()=>openMessage(el.dataset.id,senders))}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function openMessage(id,senders){const m=messages.find(x=>x.id===id);if(!m)return;if(!m.read_at){await supabase.from("mail_messages").update({read_at:new Date().toISOString()}).eq("id",id);m.read_at=new Date().toISOString()}$("mailList").classList.add("hidden");$("messageView").classList.remove("hidden");$("messageView").innerHTML='<div class="messageview"><button class="back" id="back">← Bandeja</button><h2>'+escapeHtml(m.subject||"(Sin asunto)")+'</h2><div class="note">De '+escapeHtml(senders[m.sender_address_id]||"Dirección DreamByte")+' · '+new Date(m.created_at).toLocaleString()+'</div><p>'+escapeHtml(m.body)+'</p></div>';$("back").onclick=loadInbox;$("inboxCount").textContent=messages.filter(x=>!x.read_at).length}
-async function sync(){const {data:{session}}=await supabase.auth.getSession();if(!session){showAuth();return}showApp(session.user);try{await ensureAddress(session.user);$("myAddress").textContent=myAddress.address;await loadInbox()}catch(e){$("myAddress").textContent="No disponible";console.error(e)}}
-$("authSwitch").onclick=()=>{mode=mode==="login"?"signup":"login";$("authTitle").textContent=mode==="login"?"Inicia sesión":"Crear cuenta";$("authDescription").textContent=mode==="login"?"Accede a tu espacio DreamByte Mail.":"Registra tu acceso para comenzar."; $("authSubmit").textContent=mode==="login"?"Entrar":"Crear cuenta";$("authSwitch").textContent=mode==="login"?"¿No tienes cuenta? Crear cuenta":"Ya tienes cuenta? Iniciar sesión";status("authStatus","")};
-$("authForm").onsubmit=async e=>{e.preventDefault();$("authSubmit").disabled=true;status("authStatus","Conectando…");const email=$("email").value.trim(),password=$("password").value;const r=mode==="login"?await supabase.auth.signInWithPassword({email,password}):await supabase.auth.signUp({email,password});$("authSubmit").disabled=false;if(r.error){status("authStatus",r.error.message);return}if(mode==="signup"&&!r.data.session){status("authStatus","Cuenta creada. Confirma tu correo de acceso y luego inicia sesión.");return}status("authStatus","");await sync()};
+async function sync(){
+ try{
+  const {data:{session},error}=await supabase.auth.getSession();
+  if(error)throw error;
+  if(!session){showAuth();return}
+  showApp(session.user);
+  await ensureAddress(session.user);
+  $("myAddress").textContent=myAddress.address;
+  await loadInbox();
+ }catch(error){
+  showAuth();
+  console.error(error);
+  status("authStatus",authErrorMessage(error));
+ }
+}
+$("authSwitch").onclick=()=>{mode=mode==="login"?"signup":"login";$("authTitle").textContent=mode==="login"?"Inicia sesión":"Crear cuenta";$("authDescription").textContent=mode==="login"?"Accede a tu espacio DreamByte Mail.":"Registra tu acceso para comenzar."; $("authSubmit").textContent=mode==="login"?"Entrar":"Crear cuenta";$("authSwitch").textContent=mode==="login"?"¿No tienes cuenta? Crear cuenta":"Ya tienes cuenta? Iniciar sesión";$("password").autocomplete=mode==="login"?"current-password":"new-password";status("authStatus","")};
+$("authForm").onsubmit=async e=>{
+ e.preventDefault();
+ $("authSubmit").disabled=true;
+ status("authStatus","Conectando…");
+ const email=$("email").value.trim(),password=$("password").value;
+ try{
+  const r=mode==="login"
+   ?await supabase.auth.signInWithPassword({email,password})
+   :await supabase.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});
+  if(r.error){status("authStatus",authErrorMessage(r.error));return}
+  if(mode==="signup"&&!r.data.session){status("authStatus","Cuenta creada. Revisa tu correo y confirma la cuenta antes de iniciar sesión.");return}
+  status("authStatus","");
+  await sync();
+ }catch(error){
+  console.error(error);
+  status("authStatus",authErrorMessage(error));
+ }finally{
+  $("authSubmit").disabled=false;
+ }
+};
 $("signOut").onclick=async()=>{await supabase.auth.signOut();showAuth()};
 $("compose").onclick=()=>{$("composeModal").classList.remove("hidden");status("composeStatus","")};$("cancelCompose").onclick=()=>$("composeModal").classList.add("hidden");
 $("sendMessage").onclick=async()=>{if(!myAddress)return;const to=$("to").value.trim().toLowerCase(),subject=$("subject").value.trim(),body=$("body").value.trim();if(!to||!body){status("composeStatus","Completa destinatario y mensaje.");return}status("composeStatus","Enviando…");const target=await supabase.from("mail_addresses").select("id").eq("address",to).maybeSingle();if(target.error||!target.data){status("composeStatus","No encontramos esa dirección DreamByte.");return}const sent=await supabase.from("mail_messages").insert({sender_address_id:myAddress.id,recipient_address_id:target.data.id,subject,body});if(sent.error){status("composeStatus",sent.error.message);return}$("composeModal").classList.add("hidden");$("to").value=$("subject").value=$("body").value="";status("composeStatus","");await loadInbox()};
 $("refresh").onclick=loadInbox;$("search").oninput=()=>loadInbox();
-supabase.auth.onAuthStateChange((_event,session)=>{if(!session)showAuth()});await sync();
+supabase.auth.onAuthStateChange((_event,session)=>{if(session)sync();else showAuth()});
+await sync();
 </script>
 </body></html>
